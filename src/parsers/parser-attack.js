@@ -10,19 +10,57 @@ async function loadPage(url) {
 
   const page = await browser.newPage();
 
-  // Disable image loading
-  await page.route("**/*.{png,jpg,jpeg,gif,webp,svg,js,css}*", (route) => route.abort());
-  await page.goto(url, { waitUntil: "domcontentloaded" });
+  try {
+    // Block only heavy media for speed. Do NOT block JS/CSS: Cloudflare's
+    // transparent challenge (/cdn-cgi/challenge-platform/*.js) must execute,
+    // otherwise it escalates to a visible interstitial redirect and the
+    // scrape fails ("URL redirected to ...?__cf_chl_rt_tk=...").
+    await page.route("**/*.{png,jpg,jpeg,gif,webp,svg,ico}*", (route) => route.abort());
 
-  if (page.url() !== url) {
-    throw new Error(`URL redirected to ${page.url()}`, { cause: 'system' });
+    return await gotoAttackPage(page, url);
+  } finally {
+    await page.close();
   }
+}
 
-  const doc = await extractAttackInfoFromPage(page);
+/**
+ * Navigate to an attack page, tolerating a transient Cloudflare challenge.
+ * The transparent solver usually bounces us back to the real URL within a few
+ * seconds; we wait for the attack content to actually appear and retry once
+ * (the persistent context keeps the clearance cookie, so a retry typically
+ * sails through) before giving up.
+ *
+ * @param {import("patchright").Page} page
+ * @param {string} url
+ */
+async function gotoAttackPage(page, url) {
+  const maxAttempts = 2;
 
-  await page.close();
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    // Explicit, tight timeouts so both attempts comfortably fit within the
+    // caller's overall operation deadline (default 60s).
+    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 20000 }).catch(() => {});
 
-  return doc;
+    // If Cloudflare interposed a challenge, give the transparent solver a
+    // chance to redirect back instead of failing on the first URL mismatch.
+    if (page.url() !== url) {
+      await page.waitForURL(url, { timeout: 10000, waitUntil: "domcontentloaded" }).catch(() => {});
+    }
+
+    // Success is the attack content actually being present.
+    const ready = await page
+      .waitForSelector("#attack-content", { timeout: 10000 })
+      .then(() => true)
+      .catch(() => false);
+
+    if (ready) {
+      return await extractAttackInfoFromPage(page);
+    }
+
+    if (attempt === maxAttempts) {
+      throw new Error(`Could not load attack page (blocked at ${page.url()})`, { cause: "system" });
+    }
+  }
 }
 
 /**
