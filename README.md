@@ -51,16 +51,13 @@ sudo docker compose exec app ./register
 
 ### Persisting session
 
-This is currently the most jank part of the application, but it works good enough. You will need a machine with a display for this to work.
+ArtFight shows attacks only to a logged-in user, so the bot needs a saved login. On a machine with a display and Docker:
 
-1. Clone repository and set (`npm install` and `npm run setup`).
-2. Update `.env` file to contain your bot token. Consider raising `BROWSER_INACTIVITY_TIMEOUT` to a longer duration while performing the initial setup.
-3. Navigate to AF website and log in normally.
-4. Stop the application.
-5. Delete `SingletonCookie`, `SingletonLock`, and `SingletonSocket` files from `./data` directory if they exist.
-6. Transfer the data directory to the server and run the docker container as normal.
+1. Clone the repository and run `scripts/login.sh`. It opens the bot's Chrome at ArtFight's login page.
+2. Log in with "Remember me" ticked, and leave the window open. The script closes it, then checks that the saved login works.
+3. Stop the bot, transfer the `data` directory to the server and start the bot again.
 
-These steps will persist the authentication data inside the data folder, and the app will work until the tokens expire. Currently they have expiry duration of 1 year.
+The login lasts up to a year. When ArtFight ends it sooner, the bot logs `blocked at https://artfight.net/login`: do these steps again.
 
 ## Disclaimer
 
